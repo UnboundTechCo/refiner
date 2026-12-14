@@ -8,6 +8,9 @@ on:
 jobs:
   build-and-run:
     runs-on: self-hosted
+    # Runs take about 3 minutes. Without a limit a hung step holds the runner every repository
+    # shares for GitHub's default 6 hours.
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -43,3 +46,23 @@ jobs:
           git add .
           git commit -m "Update export"
           git push -f origin export
+
+      - name: Clean up
+        # export/.git keeps the push token in its remote URL; remove it and the binary, also after
+        # a failed step.
+        if: always()
+        run: rm -rf export xsr
+
+      - name: Free runner disk space
+        if: always()
+        run: |
+          # This job builds no images, but it shares the runner with every
+          # repository's Docker builds, which leave untagged images and build
+          # cache. Left alone they filled this runner's disk (2026-12-14) and
+          # every deploy on it failed; this job runs often, so it trims them
+          # between deploys too. Only untagged images older than a day and cache
+          # unused for three days go, so builds keep what they are using.
+          sudo docker image prune -f --filter "until=24h"
+          sudo docker builder prune -f --filter "until=72h"
+          sudo docker system df
+          df -h /
