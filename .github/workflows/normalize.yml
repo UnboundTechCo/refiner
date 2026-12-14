@@ -8,6 +8,9 @@ on:
 jobs:
   build-and-run:
     runs-on: self-hosted
+    # Runs take about 3 minutes. Without a limit a hung step holds the runner every repository
+    # shares for GitHub's default 6 hours.
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -43,3 +46,9 @@ jobs:
           git add .
           git commit -m "Update export"
           git push -f origin export
+
+      - name: Clean up
+        # export/.git keeps the push token in its remote URL; remove it and the binary, also after
+        # a failed step.
+        if: always()
+        run: rm -rf export xsr
