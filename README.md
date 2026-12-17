@@ -12,6 +12,7 @@ It runs locally or as a GitHub Actions workflow (every two hours, and on demand)
 4. **Test every unique config.** There is no cap:
    - **TCP:** a connect to its server. Configs that share a server address share one connect. Hysteria2 runs over UDP, so it skips this step.
    - **Through the proxy:** a request to `-probe-url` sent through the config itself, using Xray. libXray builds the Xray outbound from the share link. Legacy `vmess://<base64 JSON>` links are rewritten to the standard VMess URL first, because libXray no longer reads them.
+     Xray's JSON builder refuses VLESS and Trojan without TLS to a public address. The DefyxVPN core runs them anyway, so they are built the way it builds them and tested like the rest.
 5. **Rank and write** four lists per key, best first (see [Ranking](#ranking)).
 6. **Record state** in `index.json` and `sources.json` for the next run.
 
@@ -22,7 +23,7 @@ Each config ends up in one of these states:
 | `working` | The request through it answered | yes, first |
 | `untested` | Its server answered, but it wasn't tested through: the proxy test is off, or Xray couldn't start for it | yes |
 | `proxy_failed` | Its server answered, but the request through it failed from the runner. It may still work from elsewhere | yes |
-| `unsupported` | Xray can't build it: a mislabelled or malformed link, a cipher Xray dropped, or VLESS/Trojan without TLS to a public address, which current Xray refuses. Apps on the same Xray can't run it either | yes, last |
+| `unsupported` | Xray can't build it: a mislabelled or malformed link, or a cipher Xray dropped. Apps on the same Xray can't run it either | yes, last |
 | `unreachable` | Its server can't be reached at all | no |
 
 Only `unreachable` configs are left out. A Hysteria2 config whose request fails counts as unreachable, unless no Hysteria2 config worked at all. That usually means the runner's network drops UDP, so they are kept as `proxy_failed`.

@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/xtls/libxray/share"
 	xlog "github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
@@ -35,53 +32,13 @@ func (quietXray) Handle(xlog.Message) {}
 
 var quietOnce sync.Once
 
-// outboundFor turns a share link into an Xray outbound, or an error when
-// libXray can't build it. Legacy vmess links are rewritten first.
-func outboundFor(line string) (outbound *conf.OutboundDetourConfig, err error) {
-	quietOnce.Do(func() { xlog.RegisterHandler(quietXray{}) })
-	// Some malformed values make Xray's builder panic instead of returning an
-	// error (a VLESS "encryption" ending in "." does); one bad link must not
-	// stop the run.
-	defer func() {
-		if r := recover(); r != nil {
-			outbound, err = nil, fmt.Errorf("xray panicked building it: %v", r)
-		}
-	}()
-	link := line
-	if strings.HasPrefix(line, "vmess://") && !strings.Contains(line, "@") {
-		converted, err := legacyVmessToURL(line)
-		if err != nil {
-			return nil, err
-		}
-		link = converted
-	}
-	raw, err := share.ConvertShareLinksToXrayJson(link, "")
-	if err != nil {
-		return nil, err
-	}
-	var doc struct {
-		Outbounds []conf.OutboundDetourConfig `json:"outbounds"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, err
-	}
-	if len(doc.Outbounds) != 1 {
-		return nil, fmt.Errorf("expected one outbound, got %d", len(doc.Outbounds))
-	}
-	built := doc.Outbounds[0]
-	if _, err := built.Build(); err != nil {
-		return nil, err
-	}
-	return &built, nil
-}
-
 // probeProxy sends one request through each config that the TCP test didn't
 // rule out, and sets its status: working with the delay, failed, or
 // unsupported when no Xray outbound can be built from it. Configs are tested
 // in batches, each batch one Xray instance with one outbound per config.
 func probeProxy(entries []*entry, opts proxyOptions) {
 	var testable []*entry
-	var outbounds []conf.OutboundDetourConfig
+	var outbounds []*core.OutboundHandlerConfig
 	for _, e := range entries {
 		if e.TCPms < 0 {
 			continue
@@ -93,7 +50,7 @@ func probeProxy(entries []*entry, opts proxyOptions) {
 		}
 		outbound.Tag = fmt.Sprintf("p%d", len(testable))
 		testable = append(testable, e)
-		outbounds = append(outbounds, *outbound)
+		outbounds = append(outbounds, outbound)
 	}
 
 	batch := max(opts.Batch, 1)
@@ -124,7 +81,7 @@ func markUnsupported(entries []*entry) {
 	}
 }
 
-func probeBatch(entries []*entry, outbounds []conf.OutboundDetourConfig, opts proxyOptions) (err error) {
+func probeBatch(entries []*entry, outbounds []*core.OutboundHandlerConfig, opts proxyOptions) (err error) {
 	// Every outbound already built once in outboundFor; this is a backstop.
 	defer func() {
 		if r := recover(); r != nil {
@@ -133,10 +90,11 @@ func probeBatch(entries []*entry, outbounds []conf.OutboundDetourConfig, opts pr
 	}()
 	// Without a log setting each instance installs Xray's default logger.
 	quiet := &conf.LogConfig{LogLevel: "none", AccessLog: "none"}
-	config, err := (&conf.Config{LogConfig: quiet, OutboundConfigs: outbounds}).Build()
+	config, err := (&conf.Config{LogConfig: quiet}).Build()
 	if err != nil {
 		return err
 	}
+	config.Outbound = outbounds
 	instance, err := core.New(config)
 	if err != nil {
 		return err
