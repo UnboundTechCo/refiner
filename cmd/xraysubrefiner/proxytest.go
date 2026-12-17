@@ -37,8 +37,16 @@ var quietOnce sync.Once
 
 // outboundFor turns a share link into an Xray outbound, or an error when
 // libXray can't build it. Legacy vmess links are rewritten first.
-func outboundFor(line string) (*conf.OutboundDetourConfig, error) {
+func outboundFor(line string) (outbound *conf.OutboundDetourConfig, err error) {
 	quietOnce.Do(func() { xlog.RegisterHandler(quietXray{}) })
+	// Some malformed values make Xray's builder panic instead of returning an
+	// error (a VLESS "encryption" ending in "." does); one bad link must not
+	// stop the run.
+	defer func() {
+		if r := recover(); r != nil {
+			outbound, err = nil, fmt.Errorf("xray panicked building it: %v", r)
+		}
+	}()
 	link := line
 	if strings.HasPrefix(line, "vmess://") && !strings.Contains(line, "@") {
 		converted, err := legacyVmessToURL(line)
@@ -60,11 +68,11 @@ func outboundFor(line string) (*conf.OutboundDetourConfig, error) {
 	if len(doc.Outbounds) != 1 {
 		return nil, fmt.Errorf("expected one outbound, got %d", len(doc.Outbounds))
 	}
-	outbound := doc.Outbounds[0]
-	if _, err := outbound.Build(); err != nil {
+	built := doc.Outbounds[0]
+	if _, err := built.Build(); err != nil {
 		return nil, err
 	}
-	return &outbound, nil
+	return &built, nil
 }
 
 // probeProxy sends one request through each config that the TCP test didn't
@@ -116,7 +124,13 @@ func markUnsupported(entries []*entry) {
 	}
 }
 
-func probeBatch(entries []*entry, outbounds []conf.OutboundDetourConfig, opts proxyOptions) error {
+func probeBatch(entries []*entry, outbounds []conf.OutboundDetourConfig, opts proxyOptions) (err error) {
+	// Every outbound already built once in outboundFor; this is a backstop.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("xray panicked: %v", r)
+		}
+	}()
 	// Without a log setting each instance installs Xray's default logger.
 	quiet := &conf.LogConfig{LogLevel: "none", AccessLog: "none"}
 	config, err := (&conf.Config{LogConfig: quiet, OutboundConfigs: outbounds}).Build()

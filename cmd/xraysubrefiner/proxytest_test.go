@@ -104,6 +104,20 @@ func TestPlaintextToAPublicAddressIsUnsupported(t *testing.T) {
 	}
 }
 
+// Xray's builder panics on a VLESS encryption ending in "."; the CI run of
+// 2026-12-17 stopped on such a link.
+func TestABuilderPanicMakesTheConfigUnsupported(t *testing.T) {
+	line := "vless://" + testUUID + "@a.com:443?security=tls&sni=a.com&type=tcp&encryption=mlkem768x25519plus.native.1rtt.#x"
+	if _, err := outboundFor(line); err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Fatalf("outboundFor = %v, want the recovered panic", err)
+	}
+	e := &entry{Line: line, TCPms: 1}
+	probeProxy([]*entry{e}, proxyOptions{URL: "http://127.0.0.1:1", Timeout: time.Second, Workers: 1, Batch: 1})
+	if e.Status != statusUnsupported {
+		t.Fatalf("status %q, want %q", e.Status, statusUnsupported)
+	}
+}
+
 func TestSettleUDP(t *testing.T) {
 	failed := func() *entry { return &entry{Line: "hysteria2://p@a.com:443", Status: statusProxyFailed} }
 
