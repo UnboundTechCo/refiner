@@ -17,8 +17,7 @@ const (
 	// the runner. It may still work from elsewhere, so it is kept.
 	statusProxyFailed = "proxy_failed"
 	// Xray can't build an outbound from it: a mislabelled or malformed link,
-	// a cipher Xray dropped, or VLESS or Trojan without TLS to a public
-	// address, which Xray refuses. The app's core uses the same Xray, so it
+	// or a cipher Xray dropped. The app's core uses the same Xray, so it
 	// can't run these either; they are kept, last.
 	statusUnsupported = "unsupported"
 	// Its server can't be reached at all. The only configs left out.

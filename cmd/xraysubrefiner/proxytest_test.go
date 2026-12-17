@@ -11,6 +11,7 @@ import (
 
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
+	"google.golang.org/protobuf/encoding/prototext"
 )
 
 func freePort(t *testing.T) int {
@@ -26,15 +27,21 @@ func freePort(t *testing.T) int {
 // startShadowsocksServer runs an Xray Shadowsocks server on loopback.
 func startShadowsocksServer(t *testing.T, port int) {
 	t.Helper()
+	startXrayServer(t, fmt.Sprintf(`{"listen": "127.0.0.1", "port": %d, "protocol": "shadowsocks",
+		"settings": {"method": "aes-128-gcm", "password": "test-pass", "network": "tcp"}}`, port))
+}
+
+// startXrayServer runs an Xray server with one inbound on loopback.
+func startXrayServer(t *testing.T, inbound string) {
+	t.Helper()
 	// freedom refuses private addresses by default; the test target is on
 	// loopback.
 	config := fmt.Sprintf(`{
 		"log": {"loglevel": "none"},
-		"inbounds": [{"listen": "127.0.0.1", "port": %d, "protocol": "shadowsocks",
-			"settings": {"method": "aes-128-gcm", "password": "test-pass", "network": "tcp"}}],
+		"inbounds": [%s],
 		"outbounds": [{"protocol": "freedom",
 			"settings": {"finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]}}]
-	}`, port)
+	}`, inbound)
 	decoded, err := serial.DecodeJSONConfig(strings.NewReader(config))
 	if err != nil {
 		t.Fatal(err)
@@ -91,16 +98,69 @@ func TestProbeProxyThroughARealServer(t *testing.T) {
 	}
 }
 
-func TestPlaintextToAPublicAddressIsUnsupported(t *testing.T) {
-	plain := &entry{Line: "trojan://p@104.17.97.5:2053#x", TCPms: 1}
-	withTLS := &entry{Line: "trojan://p@104.17.97.5:443?security=tls&sni=a.com#x", TCPms: 1}
-	vlessWS := &entry{Line: "vless://" + testUUID + "@a.com:80?type=ws&security=none&path=%2F#x", TCPms: 1}
-	markUnsupported([]*entry{plain, withTLS, vlessWS})
-	if plain.Status != statusUnsupported || vlessWS.Status != statusUnsupported {
-		t.Errorf("plaintext configs: %q, %q", plain.Status, vlessWS.Status)
+// The app's core runs VLESS and Trojan without TLS to public addresses,
+// which Xray's JSON builder refuses; they must be built and tested, with
+// their real server, not marked unsupported.
+func TestPlaintextVlessAndTrojanAreBuiltLikeDXcore(t *testing.T) {
+	cases := map[string]string{
+		"trojan raw":    "trojan://p@plain.example.com:2053#x",
+		"vless ws":      "vless://" + testUUID + "@plain.example.com:80?type=ws&security=none&path=%2F#x",
+		"vless ws host": "vless://" + testUUID + "@plain.example.com:443?type=ws&security=&host=cdn.example.org&path=%2Fa#x",
+		"trojan ip":     "trojan://p@104.17.97.5:2053?#x",
 	}
-	if withTLS.Status != "" {
-		t.Errorf("TLS config marked %q", withTLS.Status)
+	for name, line := range cases {
+		t.Run(name, func(t *testing.T) {
+			outbound, err := outboundFor(line)
+			if err != nil {
+				t.Fatalf("not built: %v", err)
+			}
+			proxy, err := outbound.ProxySettings.GetInstance()
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := prototext.Format(proxy) + prototext.Format(outbound.SenderSettings)
+			if strings.Contains(line, "plain.example.com") && !strings.Contains(text, "plain.example.com") {
+				t.Errorf("real server missing from %s", text)
+			}
+			if strings.Contains(text, placeholderHost) {
+				t.Errorf("placeholder left in %s", text)
+			}
+		})
+	}
+	withTLS := &entry{Line: "trojan://p@104.17.97.5:443?security=tls&sni=a.com#x", TCPms: 1}
+	plain := &entry{Line: cases["vless ws"], TCPms: 1}
+	markUnsupported([]*entry{withTLS, plain})
+	if withTLS.Status != "" || plain.Status != "" {
+		t.Errorf("marked unsupported: %q, %q", withTLS.Status, plain.Status)
+	}
+}
+
+func TestAnOutboundBuiltLikeDXcoreCarriesTraffic(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer target.Close()
+	port := freePort(t)
+	startXrayServer(t, fmt.Sprintf(`{"listen": "127.0.0.1", "port": %d, "protocol": "vless",
+		"settings": {"clients": [{"id": %q}], "decryption": "none"},
+		"streamSettings": {"network": "ws", "wsSettings": {"path": "/ws"}}}`, port, testUUID))
+
+	link := fmt.Sprintf("vless://%s@127.0.0.1:%d?type=ws&security=none&path=%%2Fws#x", testUUID, port)
+	detour, err := plaintextDetour(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbound, err := buildLikeDXcore(detour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbound.Tag = "p0"
+	e := &entry{Line: link, TCPms: 1}
+	if err := probeBatch([]*entry{e}, []*core.OutboundHandlerConfig{outbound}, proxyOptions{URL: target.URL, Timeout: 3 * time.Second, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if e.Status != statusWorking {
+		t.Fatalf("status %q, want %q", e.Status, statusWorking)
 	}
 }
 
