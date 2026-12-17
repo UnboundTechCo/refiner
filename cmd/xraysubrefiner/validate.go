@@ -42,6 +42,8 @@ func validateLine(line string) error {
 		return validateTrojan(line)
 	case strings.HasPrefix(line, "ss://"):
 		return validateShadowsocks(line)
+	case strings.HasPrefix(line, "hysteria2://"), strings.HasPrefix(line, "hy2://"):
+		return validateHysteria2(line)
 	default:
 		return fmt.Errorf("unsupported or unexpected scheme")
 	}
@@ -234,6 +236,21 @@ func validateShadowsocks(line string) error {
 	/*if password == "" {
 		return errors.New("empty password")
 	}*/
+	return nil
+}
+
+// validateHysteria2 needs a server and an auth password. allowed_schemes has
+// listed hysteria2 for a while, but every such line used to be rejected here
+// as an unsupported scheme.
+func validateHysteria2(line string) error {
+	if _, _, err := hysteriaHostPort(line); err != nil {
+		return err
+	}
+	rest := line[strings.Index(line, "://")+3:]
+	at := strings.LastIndex(rest, "@")
+	if at <= 0 {
+		return errors.New("missing hysteria2 auth")
+	}
 	return nil
 }
 
