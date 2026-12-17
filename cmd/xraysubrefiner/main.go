@@ -9,11 +9,9 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -27,6 +25,10 @@ type Subscription struct {
 	URL string `yaml:"url"`
 }
 
+// LiteCfg shapes the lite list. MaxTotal is its size. With Strategy
+// "per_host", a server may appear at most PerHostLimit times before the
+// remaining places are filled in rank order. N is kept for old configs and
+// is not used.
 type LiteCfg struct {
 	Strategy     string `yaml:"strategy"`
 	MaxTotal     int    `yaml:"max_total"`
@@ -38,7 +40,7 @@ type Config struct {
 	AllowedSchemes []string       `yaml:"allowed_schemes"`
 	Lite           LiteCfg        `yaml:"lite"`
 	Subscriptions  []Subscription `yaml:"subscriptions"`
-	Locations  []Subscription `yaml:"locations"`
+	Locations      []Subscription `yaml:"locations"`
 }
 
 var (
@@ -52,10 +54,31 @@ func must(err error) {
 	}
 }
 
+type options struct {
+	outDir     string
+	prevDir    string
+	timeout    time.Duration
+	tcpTimeout time.Duration
+	tcpWorkers int
+	proxyTest  bool
+	proxy      proxyOptions
+	carryOver  time.Duration
+}
+
 func main() {
 	cfgPath := flag.String("config", "", "path to config.yaml")
-	outDir := flag.String("out", "export", "output directory")
-	timeout := flag.Duration("timeout", 20*time.Second, "HTTP client timeout")
+	var opts options
+	flag.StringVar(&opts.outDir, "out", "export", "output directory")
+	flag.StringVar(&opts.prevDir, "prev", "", "the previous export, for first-seen times and carrying over failed sources")
+	flag.DurationVar(&opts.timeout, "timeout", 20*time.Second, "HTTP client timeout for fetching sources")
+	flag.DurationVar(&opts.tcpTimeout, "tcp-timeout", 2*time.Second, "TCP connect timeout")
+	flag.IntVar(&opts.tcpWorkers, "tcp-workers", 512, "concurrent TCP connects")
+	flag.BoolVar(&opts.proxyTest, "proxy-test", true, "send a request through every reachable config")
+	flag.StringVar(&opts.proxy.URL, "probe-url", "https://www.gstatic.com/generate_204", "URL requested through each config")
+	flag.DurationVar(&opts.proxy.Timeout, "proxy-timeout", 6*time.Second, "timeout of a request through a config")
+	flag.IntVar(&opts.proxy.Workers, "proxy-workers", 256, "concurrent requests through configs")
+	flag.IntVar(&opts.proxy.Batch, "proxy-batch", 1000, "configs per Xray instance")
+	flag.DurationVar(&opts.carryOver, "carry-over", 24*time.Hour, "how long a failing source keeps its last good lists")
 	flag.Parse()
 
 	var explicitConfig bool
@@ -68,76 +91,209 @@ func main() {
 	configSource := resolveConfigSource(explicitConfig, *cfgPath, os.Getenv(configEnvVar))
 	cfg, err := loadConfig(configSource)
 	must(err)
+	must(run(cfg, opts, time.Now()))
+}
 
-	client := &http.Client{Timeout: *timeout}
+// sourceRun is what one source gave this run: its configs, by fingerprint,
+// in the source's order.
+type sourceRun struct {
+	key    string
+	fps    []string
+	status *sourceStatus
+}
 
-	allowed := make(map[string]struct{})
-
+func run(cfg *Config, opts options, now time.Time) error {
 	if len(cfg.AllowedSchemes) == 0 {
-		log.Fatal("allowed_schemes is missing or empty in config.yaml")
+		return fmt.Errorf("allowed_schemes is missing or empty in config.yaml")
 	}
-
+	allowed := make(map[string]struct{})
 	for _, s := range cfg.AllowedSchemes {
 		s = strings.ToLower(strings.TrimSpace(s))
 		if s == "" {
-			log.Fatal("allowed_schemes contains an empty value in config.yaml")
+			return fmt.Errorf("allowed_schemes contains an empty value in config.yaml")
 		}
 		allowed[s] = struct{}{}
 	}
 
-	allSubs := append(cfg.Subscriptions, cfg.Locations...)
-	for _, sub := range allSubs {
-		fmt.Printf("Processing %s (%s)\n", sub.Key, sub.URL)
+	prevIndex := loadIndex(opts.prevDir)
+	prevSources := loadSources(opts.prevDir)
+	client := &http.Client{Timeout: opts.timeout}
+
+	// 1. Fetch every source. Each config is kept once, however many sources
+	// list it, so it is tested once.
+	unique := map[string]*entry{}
+	var all []*entry
+	sourcesOf := map[string][]string{}
+	var runs []*sourceRun
+
+	for _, sub := range append(cfg.Subscriptions, cfg.Locations...) {
+		fmt.Printf("Processing %s\n", sub.Key)
+		r := &sourceRun{key: sub.Key, status: &sourceStatus{}}
+		runs = append(runs, r)
+
 		raw, err := fetch(client, sub.URL)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "!! fetch error %s: %v\n", sub.URL, err)
+			fmt.Fprintf(os.Stderr, "!! %s: fetch error: %s\n", sub.Key, fetchErrorText(err))
+			r.status.Status, r.status.Error = sourceFetchError, fetchErrorText(err)
 			continue
 		}
+		valid := filterValidLines(dedupe(parseAndFilterLines(tryDecodeIfBase64(raw), allowed)), sub.Key)
+		r.status.Valid = len(valid)
 
-		decoded := tryDecodeIfBase64(raw)
-		valid := parseAndFilterLines(decoded, allowed)
-
-		normal := dedupe(valid)
-		normal = filterValidLines(normal, sub.Key)
-
-		fmt.Fprintf(os.Stderr, "Info: %s -> %d lines after validation\n", sub.Key, len(normal))
-		if len(normal) == 0 {
-			fmt.Fprintf(os.Stderr, "Info: %s has no valid configs after validation, skipping\n", sub.Key)
-			continue
+		inSource := map[string]bool{}
+		for _, line := range valid {
+			fp := fingerprint(line)
+			if inSource[fp] {
+				continue
+			}
+			inSource[fp] = true
+			r.fps = append(r.fps, fp)
+			sourcesOf[fp] = append(sourcesOf[fp], sub.Key)
+			if _, ok := unique[fp]; ok {
+				continue
+			}
+			e := &entry{Line: line, FP: fp, Host: serverHost(line), FirstSeen: now.Unix()}
+			if prev, ok := prevIndex[fp]; ok && prev.FirstSeen > 0 {
+				e.FirstSeen = prev.FirstSeen
+			}
+			unique[fp] = e
+			all = append(all, e)
 		}
-
-		reachable := filterReachableLines(normal, 2*time.Second, 50)
-
-		fmt.Fprintf(os.Stderr, "Info: %s -> %d syntactically valid, %d reachable\n",
-			sub.Key, len(normal), len(reachable))
-
-		if len(reachable) == 0 {
-			fmt.Fprintf(os.Stderr, "Info: %s has no reachable endpoints, skipping exports\n", sub.Key)
-			continue
+		r.status.Unique = len(r.fps)
+		if len(r.fps) == 0 {
+			r.status.Status = sourceEmpty
 		}
-
-		lite := buildLiteTail(reachable, 100)
-		ipv4, ipv6 := splitByIPVersion(reachable)
-
-		keyDir := filepath.Join(*outDir, sub.Key)
-		if err := os.MkdirAll(keyDir, 0o755); err != nil {
-			must(err)
-		}
-
-		if err := writeBase64Sorted(filepath.Join(keyDir, sanitizeFileName("normal")), reachable); err != nil {
-			must(err)
-		}
-		if err := writeBase64NoSort(filepath.Join(keyDir, sanitizeFileName("lite")), lite); err != nil {
-			must(err)
-		}
-		if err := writeBase64Sorted(filepath.Join(keyDir, sanitizeFileName("ipv4")), ipv4); err != nil {
-			must(err)
-		}
-		if err := writeBase64Sorted(filepath.Join(keyDir, sanitizeFileName("ipv6")), ipv6); err != nil {
-			must(err)
-		}
-
+		fmt.Fprintf(os.Stderr, "Info: %s -> %d valid, %d unique\n", sub.Key, r.status.Valid, r.status.Unique)
 	}
+
+	// 2. Test every unique config: TCP for all, then a request through each
+	// one whose server answered.
+	started := time.Now()
+	probeTCP(all, opts.tcpTimeout, opts.tcpWorkers)
+	for _, e := range all {
+		if e.TCPms < 0 {
+			e.Status = statusUnreachable
+		}
+	}
+	fmt.Fprintf(os.Stderr, "Info: TCP tested %d unique configs in %s\n", len(all), time.Since(started).Round(time.Second))
+
+	if opts.proxyTest {
+		started = time.Now()
+		probeProxy(all, opts.proxy)
+		settleUDP(all)
+		fmt.Fprintf(os.Stderr, "Info: proxy tested in %s\n", time.Since(started).Round(time.Second))
+	} else {
+		markUnsupported(all)
+	}
+	for _, e := range all {
+		if e.Status == "" {
+			e.Status = statusUntested
+		}
+	}
+	logTotals(all)
+
+	// 3. Write each source's lists, best first.
+	perHost := 0
+	if cfg.Lite.Strategy == "per_host" {
+		perHost = cfg.Lite.PerHostLimit
+	}
+	statuses := map[string]*sourceStatus{}
+	for _, r := range runs {
+		statuses[r.key] = r.status
+		prev := prevSources[r.key]
+		if err := writeSource(r, unique, opts.outDir, cfg.Lite.MaxTotal, perHost, now); err != nil {
+			return err
+		}
+		if r.status.Status == sourceOK {
+			continue
+		}
+		if prev != nil {
+			r.status.LastOK = prev.LastOK
+		}
+		if carryOver(opts.prevDir, opts.outDir, r.key, prev, now, opts.carryOver) {
+			fmt.Fprintf(os.Stderr, "Info: %s: %s, keeping the lists of the last good run\n", r.key, r.status.Status)
+			r.status.Error = strings.TrimSpace(r.status.Status + " " + r.status.Error)
+			r.status.Status = sourceCarriedOver
+		}
+	}
+
+	index := updateIndex(prevIndex, all, sourcesOf, now)
+	if err := writeJSON(filepath.Join(opts.outDir, "index.json"), indexFile{Version: 1, GeneratedAt: now.Unix(), Configs: index}); err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(opts.outDir, "sources.json"), sourcesFile{GeneratedAt: now.Unix(), Sources: statuses})
+}
+
+// writeSource writes the four lists of one source, unless none of its
+// configs can be reached, and fills in its status.
+func writeSource(r *sourceRun, unique map[string]*entry, outDir string, liteSize, perHost int, now time.Time) error {
+	if len(r.fps) == 0 {
+		return nil
+	}
+	entries := make([]*entry, len(r.fps))
+	for i, fp := range r.fps {
+		entries[i] = unique[fp]
+	}
+	ranked := rankEntries(entries)
+	for _, e := range ranked {
+		if e.Status == statusWorking {
+			r.status.Working++
+		}
+	}
+	r.status.Exported = len(ranked)
+	fmt.Fprintf(os.Stderr, "Info: %s -> %d unique, %d exported, %d working\n", r.key, len(entries), len(ranked), r.status.Working)
+	if len(ranked) == 0 {
+		r.status.Status = sourceNoReachable
+		return nil
+	}
+
+	ipv4, ipv6 := splitByIPVersion(ranked)
+	keyDir := filepath.Join(outDir, r.key)
+	if err := os.MkdirAll(keyDir, 0o755); err != nil {
+		return err
+	}
+	for name, list := range map[string][]*entry{
+		"normal": ranked,
+		"lite":   pickLite(ranked, liteSize, perHost),
+		"ipv4":   ipv4,
+		"ipv6":   ipv6,
+	} {
+		if err := writeBase64Atomic(filepath.Join(keyDir, sanitizeFileName(name)), lines(list)); err != nil {
+			return err
+		}
+	}
+	r.status.Status = sourceOK
+	r.status.LastOK = now.Unix()
+	return nil
+}
+
+// settleUDP decides about UDP configs whose request failed: they count as
+// unreachable, unless none of them worked at all, which more likely means
+// the runner's network drops UDP; then they are kept as failed.
+func settleUDP(all []*entry) {
+	working := 0
+	for _, e := range all {
+		if isUDPScheme(e.Line) && e.Status == statusWorking {
+			working++
+		}
+	}
+	if working == 0 {
+		return
+	}
+	for _, e := range all {
+		if isUDPScheme(e.Line) && e.Status == statusProxyFailed {
+			e.Status = statusUnreachable
+		}
+	}
+}
+
+func logTotals(all []*entry) {
+	counts := map[string]int{}
+	for _, e := range all {
+		counts[e.Status]++
+	}
+	fmt.Fprintf(os.Stderr, "Info: %d unique configs: %d working, %d untested, %d proxy_failed, %d unsupported, %d unreachable\n",
+		len(all), counts[statusWorking], counts[statusUntested], counts[statusProxyFailed], counts[statusUnsupported], counts[statusUnreachable])
 }
 
 func resolveConfigSource(explicitConfig bool, flagValue, envValue string) string {
@@ -213,7 +369,7 @@ func fetch(client *http.Client, rawurl string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("status %d", resp.StatusCode)
+		return nil, statusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -238,8 +394,7 @@ func tryDecodeIfBase64(b []byte) []byte {
 		}
 		dec = dec2
 	}
-	l := strings.ToLower(string(dec))
-	if strings.Contains(l, "vless://") || strings.Contains(l, "vmess://") || strings.Contains(l, "ss://") {
+	if strings.Contains(strings.ToLower(string(dec)), "://") {
 		return dec
 	}
 	return b
@@ -317,7 +472,7 @@ func splitPossible(s string) []string {
 }
 
 func isSchemeChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 func dedupe(in []string) []string {
@@ -335,44 +490,6 @@ func dedupe(in []string) []string {
 		out = append(out, k)
 	}
 	return out
-}
-
-func buildLiteTail(normal []string, n int) []string {
-	if n <= 0 {
-		n = 100
-	}
-	if n > len(normal) {
-		n = len(normal)
-	}
-	start := len(normal) - n
-	return append([]string(nil), normal[start:]...)
-}
-
-func hostKey(line string) string {
-	u, err := url.Parse(line)
-	if err == nil && u.Host != "" {
-		return strings.ToLower(u.Host)
-	}
-	if at := strings.Index(line, "@"); at >= 0 {
-		rest := line[at+1:]
-		stop := len(rest)
-		if i := strings.IndexAny(rest, "?#"); i >= 0 {
-			stop = i
-		}
-		hostport := rest[:stop]
-		return strings.ToLower(hostport)
-	}
-	return strings.ToLower(line)
-}
-
-func writeBase64Sorted(path string, lines []string) error {
-	cp := append([]string(nil), lines...)
-	sort.Strings(cp)
-	return writeBase64Atomic(path, cp)
-}
-
-func writeBase64NoSort(path string, lines []string) error {
-	return writeBase64Atomic(path, lines)
 }
 
 func writeBase64Atomic(path string, lines []string) error {
@@ -405,7 +522,7 @@ func writeBase64Atomic(path string, lines []string) error {
 
 	const maxRetries = 6
 	for i := 0; i < maxRetries; i++ {
-		_ = os.Remove(path) 
+		_ = os.Remove(path)
 		if err := os.Rename(tmpPath, path); err != nil {
 			lower := strings.ToLower(err.Error())
 			busy := strings.Contains(lower, "used by another process") ||
@@ -433,28 +550,4 @@ func sanitizeFileName(name string) string {
 		name = "default"
 	}
 	return name
-}
-
-func splitByIPVersion(lines []string) ([]string, []string) {
-    var ipv4, ipv6 []string
-    for _, l := range lines {
-        u, err := url.Parse(l)
-        if err != nil || u.Host == "" {
-            continue
-        }
-        host := u.Host
-        if strings.Contains(host, ":") {
-            host = strings.Split(host, ":")[0]
-        }
-        if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-            ipv6 = append(ipv6, l)
-            continue
-        }
-        if strings.Count(host, ".") == 3 {
-            ipv4 = append(ipv4, l)
-        } else {
-            ipv6 = append(ipv6, l)
-        }
-    }
-    return ipv4, ipv6
 }

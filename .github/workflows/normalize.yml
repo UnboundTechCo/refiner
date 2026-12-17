@@ -1,18 +1,27 @@
 name: Normalize Subscriptions
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push the result to the export branch (off: keep it as a run artifact only)"
+        type: boolean
+        default: true
   schedule:
     - cron: "0 */2 * * *"
 
 jobs:
   build-and-run:
     runs-on: self-hosted
-    # Runs take about 3 minutes. Without a limit a hung step holds the runner every repository
+    # Every config is now tested, TCP and then through the proxy; that takes longer than the old
+    # 1,000-per-source TCP check. Without a limit a hung step holds the runner every repository
     # shares for GitHub's default 6 hours.
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: write
+    env:
+      # Scheduled runs publish; a manual run publishes unless its "publish" box is unticked.
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -20,20 +29,40 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: "1.22"
+          go-version-file: go.mod
 
       - name: Build
         run: |
           go build -o xsr ./cmd/xraysubrefiner
+
+      - name: Fetch the previous export
+        # index.json keeps when each config was first seen, sources.json when each source last
+        # worked; a source that fails this run keeps its lists from here for a day.
+        run: |
+          rm -rf prev && mkdir prev
+          if git fetch --depth 1 origin export; then
+            git archive FETCH_HEAD | tar -x -C prev
+          else
+            echo "No previous export; starting fresh."
+          fi
 
       - name: Run
         env:
           XRAY_SUBREFINER_CONFIG: ${{ vars.XRAY_SUBREFINER_CONFIG }}
         run: |
           mkdir -p ./export
-          ./xsr -out export
+          ./xsr -out export -prev prev
+
+      - name: Keep the result as an artifact
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: export
+          path: export
+          retention-days: 3
 
       - name: Commit & push changes
+        if: env.PUBLISH == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -48,10 +77,10 @@ jobs:
           git push -f origin export
 
       - name: Clean up
-        # export/.git keeps the push token in its remote URL; remove it and the binary, also after
-        # a failed step.
+        # export/.git keeps the push token in its remote URL; remove it, the previous export and
+        # the binary, also after a failed step.
         if: always()
-        run: rm -rf export xsr
+        run: rm -rf export prev xsr
 
       - name: Free runner disk space
         if: always()

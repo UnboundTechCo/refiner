@@ -35,4 +35,7 @@ profile.*
 
 # Exports:
 # Ignore everything under export/
-export/
+export//xraysubrefiner
+/xsr
+/export/
+/prev/
