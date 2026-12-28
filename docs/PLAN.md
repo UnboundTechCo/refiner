@@ -6,7 +6,7 @@ What is wrong or unfinished in this repository, the most urgent first. Last comp
 
 **This repository is public.** A security problem never goes in here: it goes straight into the central docs, which are private.
 
-The apps read the lists on the `export` branch. Don't rename a key, change the format or close this repository before they have another way.
+Our apps use the lists on the `export` branch. Don't rename a key, change the format or close this repository before they have another way.
 
 ## Open problems
 
