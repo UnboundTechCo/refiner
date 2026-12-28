@@ -112,3 +112,8 @@ A manual run with **publish** unticked doesn't push anything. It keeps the resul
 ## Note
 
 The tests run from the runner's network, not from the networks the apps are on. `working` means the server and the config work. It doesn't mean the config gets through a particular country's filtering.
+
+## More
+
+- [Plan](docs/PLAN.md): known problems and open work
+- Rules for this repository: [AGENTS.md](AGENTS.md)
