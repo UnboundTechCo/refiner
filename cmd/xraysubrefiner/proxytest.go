@@ -164,3 +164,23 @@ func requestThrough(instance *core.Instance, tag, target string, timeout time.Du
 	}
 	return max(1, int(time.Since(start).Milliseconds())), nil
 }
+
+// settleUDP decides about UDP configs whose request failed: they count as
+// unreachable, unless none of them worked at all, which more likely means
+// the runner's network drops UDP; then they are kept as failed.
+func settleUDP(all []*entry) {
+	working := 0
+	for _, e := range all {
+		if isUDPScheme(e.Line) && e.Status == statusWorking {
+			working++
+		}
+	}
+	if working == 0 {
+		return
+	}
+	for _, e := range all {
+		if isUDPScheme(e.Line) && e.Status == statusProxyFailed {
+			e.Status = statusUnreachable
+		}
+	}
+}

@@ -1,6 +1,6 @@
 # Plan
 
-What is wrong or unfinished in this repository, the most urgent first. Last compared with the code on 28 December 2026.
+What is wrong or unfinished in this repository, the most urgent first. Last compared with the code on 29 December 2026.
 
 **Keep it true.** You found a problem and don't fix it now: add it. You fixed one: delete it in the same commit. Then pass this page on to the central docs (`UnboundTechCo/docs`), as [AGENTS.md](../AGENTS.md) says.
 
@@ -37,4 +37,4 @@ On 28 December 11 sources answered *404* (the ten `location/…` ones and `psgV6
 
 | What | Where | Fix |
 |---|---|---|
-| 2 files are longer than 200 lines, the longest 553 | `cmd/xraysubrefiner/` | Split one when you touch it |
+| 1 file is longer than 200 lines: 279 | `cmd/xraysubrefiner/validate.go` | Split it when you touch it |
