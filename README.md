@@ -7,7 +7,7 @@ It runs locally or as a GitHub Actions workflow (every two hours, and on demand)
 ## How it works
 
 1. **Fetch** each subscription URL from `config.yaml` (`subscriptions` and `locations`, each with a `key`). Base64 payloads are decoded.
-2. **Filter** to `allowed_schemes` (`vless`, `vmess`, `ss`, `trojan`, `hysteria2`) and drop lines that can't be parsed.
+2. **Filter** to `allowed_schemes` (`vless`, `vmess`, `ss`, `trojan`, `hysteria2`) and drop lines that can't be parsed. A `#name` after a legacy `vmess://<base64 JSON>` link is cut off: its name is inside the Base64, and a reader that decodes everything after `vmess://` can't use the link with one.
 3. **Deduplicate by fingerprint.** A config's fingerprint covers its scheme, server, credentials and transport, but not its remark or the order of its query parameters. The same server posted under different names counts once, in a source and across sources, so each config is tested once however many sources list it.
 4. **Test every unique config.** There is no cap:
    - **TCP:** a connect to its server. Configs that share a server address share one connect. Hysteria2 runs over UDP, so it skips this step.

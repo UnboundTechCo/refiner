@@ -63,7 +63,7 @@ func parseAndFilterLines(b []byte, allowed map[string]struct{}) []string {
 			if !ok {
 				continue
 			}
-			out = append(out, normalizeScheme(it))
+			out = append(out, withoutVmessName(normalizeScheme(it)))
 		}
 	}
 	return out
@@ -75,6 +75,24 @@ func normalizeScheme(s string) string {
 		return s
 	}
 	return strings.ToLower(s[:idx]) + s[idx:]
+}
+
+// withoutVmessName drops the #name some sources write after a legacy vmess
+// link. The link itself is Base64, and its name is in there ("ps"), so a
+// reader that decodes all of it can't use a link with one.
+func withoutVmessName(s string) string {
+	if !strings.HasPrefix(s, "vmess://") {
+		return s
+	}
+	link, _, named := strings.Cut(s, "#")
+	link = strings.TrimSpace(link)
+	if !named {
+		return s
+	}
+	if _, err := legacyVmessFields(link); err != nil {
+		return s
+	}
+	return link
 }
 
 func splitPossible(s string) []string {
