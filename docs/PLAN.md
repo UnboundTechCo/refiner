@@ -20,10 +20,10 @@ Our apps use the lists on the `export` branch. Don't rename a key, change the fo
 
 ### The lists are not being renewed
 
-*Normalize Subscriptions* is switched off since 31 December 2026: it connected to about 26,000 server addresses in half a minute, which looks like a network scan. The apps keep getting the lists of that day, which slowly go out of date. The fix is on `dev`: a run is now slow, small and spread over address ranges (README, *Limits*). It has not run on the real lists yet.
+*Normalize Subscriptions* is switched off since 31 December 2026: it connected to about 26,000 server addresses in half a minute, which looks like a network scan. The apps keep getting the lists of that day, which slowly go out of date. The fix is on `main` since the same day: a run is now slow, small and spread over address ranges (README, *Limits*). It has not run on the real lists yet.
 
 - **Where:** `.github/workflows/normalize.yml`, on GitHub under Actions.
-- **Fix:** Merge `dev` into `main`, and only then switch the workflow on again. Better first give it a runner of its own.
+- **Fix:** Switch the workflow on again once the runner is back. Better first give it a runner of its own.
 - **Done when:** the workflow runs from the new code, and `generated_at` in `index.json` is of today.
 
 ### No checks before it goes live
