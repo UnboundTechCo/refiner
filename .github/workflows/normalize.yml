@@ -13,9 +13,9 @@ on:
 jobs:
   build-and-run:
     runs-on: self-hosted
-    # Every config is now tested, TCP and then through the proxy; that takes longer than the old
-    # 1,000-per-source TCP check. Without a limit a hung step holds the runner every repository
-    # shares for GitHub's default 6 hours.
+    # A run opens its connections slowly on purpose and takes about 15 minutes (README, "Limits").
+    # Without a limit a hung step holds the runner every repository shares for GitHub's default
+    # 6 hours.
     timeout-minutes: 45
     permissions:
       contents: write
@@ -36,15 +36,22 @@ jobs:
           go build -o xsr ./cmd/xraysubrefiner
 
       - name: Fetch the previous export
-        # index.json keeps when each config was first seen, sources.json when each source last
-        # worked; a source that fails this run keeps its lists from here for a day.
+        # index.json keeps each config's last test, sources.json when each source last worked; a
+        # source that fails this run keeps its lists from here for a day. A run tests only part of
+        # the configs, so without this most would drop out of the lists: start fresh only when
+        # there is no export branch (ls-remote answers 2), and stop when it can't be fetched.
         run: |
           rm -rf prev && mkdir prev
-          if git fetch --depth 1 origin export; then
-            git archive FETCH_HEAD | tar -x -C prev
-          else
+          found=0
+          git ls-remote --exit-code --heads origin export || found=$?
+          if [ "$found" -eq 2 ]; then
             echo "No previous export; starting fresh."
+            exit 0
           fi
+          git fetch --depth 1 origin export
+          git archive -o prev.tar FETCH_HEAD
+          tar -xf prev.tar -C prev
+          rm prev.tar
 
       - name: Run
         env:

@@ -1,6 +1,6 @@
 # Plan
 
-What is wrong or unfinished in this repository, the most urgent first. Last compared with the code on 29 December 2026.
+What is wrong or unfinished in this repository, the most urgent first. Last compared with the code on 31 December 2026.
 
 **Keep it true.** You found a problem and don't fix it now: add it. You fixed one: delete it in the same commit. Then pass this page on to the central docs (`UnboundTechCo/docs`), as [AGENTS.md](../AGENTS.md) says.
 
@@ -12,10 +12,19 @@ Our apps use the lists on the `export` branch. Don't rename a key, change the fo
 
 | Problem | When | Who |
 |---|---|---|
+| [The lists are not being renewed](#the-lists-are-not-being-renewed) | Now | a maintainer |
 | [No checks before it goes live](#no-checks-before-it-goes-live) | Next | anyone |
 | [Some sources give nothing](#some-sources-give-nothing) | Next | a maintainer |
 
 **Now:** people, money or safety are at risk, or it is a quick check. **Next:** when somebody works here next. **Later:** nothing breaks without it.
+
+### The lists are not being renewed
+
+*Normalize Subscriptions* is switched off since 31 December 2026: it connected to about 26,000 server addresses in half a minute, which looks like a network scan. The apps keep getting the lists of that day, which slowly go out of date. The fix is on `dev`: a run is now slow, small and spread over address ranges (README, *Limits*). It has not run on the real lists yet.
+
+- **Where:** `.github/workflows/normalize.yml`, on GitHub under Actions.
+- **Fix:** Merge `dev` into `main`, and only then switch the workflow on again. Better first give it a runner of its own.
+- **Done when:** the workflow runs from the new code, and `generated_at` in `index.json` is of today.
 
 ### No checks before it goes live
 

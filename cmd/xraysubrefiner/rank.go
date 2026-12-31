@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// A config's state after this run's tests.
+// A config's state after its last test.
 const (
 	// The request through it answered.
 	statusWorking = "working"
@@ -20,22 +20,28 @@ const (
 	// or a cipher Xray dropped. The app's core uses the same Xray, so it
 	// can't run these either; they are kept, last.
 	statusUnsupported = "unsupported"
-	// Its server can't be reached at all. The only configs left out.
+	// Its server can't be reached at all. Left out.
 	statusUnreachable = "unreachable"
+	// It was never tested. Left out until its turn comes.
+	statusWaiting = "waiting"
 )
 
 // entry is one unique config, shared by every source that lists it.
 type entry struct {
-	Line      string
-	FP        string
-	Host      string
-	TCPms     int // 0 not tested (UDP), -1 failed
-	DelayMs   int // through the proxy, when working
-	Status    string
-	FirstSeen int64
+	Line       string
+	FP         string
+	Host       string
+	TCPms      int // 0 not tested (UDP), -1 failed
+	DelayMs    int // through the proxy, when working
+	Status     string
+	FirstSeen  int64
+	LastTested int64 // 0 never
+	Fails      int   // failed tests in a row
 }
 
-func (e *entry) exported() bool { return e.Status != statusUnreachable }
+func (e *entry) exported() bool {
+	return e.Status != statusUnreachable && e.Status != statusWaiting
+}
 
 func statusTier(status string) int {
 	switch status {
@@ -52,7 +58,8 @@ func statusTier(status string) int {
 
 // rankEntries orders configs best first: working, untested, failed, then
 // unsupported; within that, newer first (a config that appeared recently is less
-// likely to be blocked yet), then faster. Unreachable configs are left out.
+// likely to be blocked yet), then faster. Unreachable and waiting configs are
+// left out.
 func rankEntries(entries []*entry) []*entry {
 	out := make([]*entry, 0, len(entries))
 	for _, e := range entries {

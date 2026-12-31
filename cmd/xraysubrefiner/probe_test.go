@@ -76,7 +76,7 @@ func TestProbeTCPTestsEveryConfigOnce(t *testing.T) {
 	udp := &entry{Line: "hysteria2://p@127.0.0.1:" + strconv.Itoa(closedPort) + "#x"}
 	entries = append(entries, dead, udp)
 
-	probeTCP(entries, time.Second, 16)
+	probeTCP(entries, time.Second, 16, newPacer(0))
 
 	for i, e := range entries[:1500] {
 		if e.TCPms <= 0 {

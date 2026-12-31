@@ -26,6 +26,8 @@ type options struct {
 	proxyTest  bool
 	proxy      proxyOptions
 	carryOver  time.Duration
+	rate       float64
+	limits     testLimits
 }
 
 func main() {
@@ -35,13 +37,16 @@ func main() {
 	flag.StringVar(&opts.prevDir, "prev", "", "the previous export, for first-seen times and carrying over failed sources")
 	flag.DurationVar(&opts.timeout, "timeout", 20*time.Second, "HTTP client timeout for fetching sources")
 	flag.DurationVar(&opts.tcpTimeout, "tcp-timeout", 2*time.Second, "TCP connect timeout")
-	flag.IntVar(&opts.tcpWorkers, "tcp-workers", 512, "concurrent TCP connects")
+	flag.IntVar(&opts.tcpWorkers, "tcp-workers", 64, "concurrent TCP connects")
 	flag.BoolVar(&opts.proxyTest, "proxy-test", true, "send a request through every reachable config")
 	flag.StringVar(&opts.proxy.URL, "probe-url", "https://www.gstatic.com/generate_204", "URL requested through each config")
 	flag.DurationVar(&opts.proxy.Timeout, "proxy-timeout", 6*time.Second, "timeout of a request through a config")
-	flag.IntVar(&opts.proxy.Workers, "proxy-workers", 256, "concurrent requests through configs")
+	flag.IntVar(&opts.proxy.Workers, "proxy-workers", 64, "concurrent requests through configs")
 	flag.IntVar(&opts.proxy.Batch, "proxy-batch", 1000, "configs per Xray instance")
 	flag.DurationVar(&opts.carryOver, "carry-over", 24*time.Hour, "how long a failing source keeps its last good lists")
+	flag.Float64Var(&opts.rate, "rate", 10, "new connections a second, for all tests together (0: no limit)")
+	flag.IntVar(&opts.limits.MaxConnections, "max-connections", 9000, "connections a run may open (0: no limit)")
+	flag.IntVar(&opts.limits.PerNetwork, "per-network", 4, "server addresses a run may contact in one /24 or IPv6 /48 (0: no limit)")
 	flag.Parse()
 
 	var explicitConfig bool
@@ -116,9 +121,7 @@ func run(cfg *Config, opts options, now time.Time) error {
 				continue
 			}
 			e := &entry{Line: line, FP: fp, Host: serverHost(line), FirstSeen: now.Unix()}
-			if prev, ok := prevIndex[fp]; ok && prev.FirstSeen > 0 {
-				e.FirstSeen = prev.FirstSeen
-			}
+			recall(e, prevIndex[fp], now)
 			unique[fp] = e
 			all = append(all, e)
 		}
@@ -129,37 +132,20 @@ func run(cfg *Config, opts options, now time.Time) error {
 		fmt.Fprintf(os.Stderr, "Info: %s -> %d valid, %d unique\n", sub.Key, r.status.Valid, r.status.Unique)
 	}
 
-	// 2. Test every unique config: TCP for all, then a request through each
-	// one whose server answered.
-	started := time.Now()
-	probeTCP(all, opts.tcpTimeout, opts.tcpWorkers)
-	for _, e := range all {
-		if e.TCPms < 0 {
-			e.Status = statusUnreachable
-		}
-	}
-	fmt.Fprintf(os.Stderr, "Info: TCP tested %d unique configs in %s\n", len(all), time.Since(started).Round(time.Second))
-
-	if opts.proxyTest {
-		started = time.Now()
-		probeProxy(all, opts.proxy)
-		settleUDP(all)
-		fmt.Fprintf(os.Stderr, "Info: proxy tested in %s\n", time.Since(started).Round(time.Second))
-	} else {
-		markUnsupported(all)
-	}
-	for _, e := range all {
-		if e.Status == "" {
-			e.Status = statusUntested
-		}
-	}
-	logTotals(all)
-
-	// 3. Write each source's lists, best first.
 	perHost := 0
 	if cfg.Lite.Strategy == "per_host" {
 		perHost = cfg.Lite.PerHostLimit
 	}
+
+	// 2. Test the configs whose turn it is; the others keep the result of
+	// their last test.
+	lite := workingLite(runs, unique, cfg.Lite.MaxTotal, perHost)
+	tests := planTests(all, lite, opts.limits, now)
+	fmt.Fprintf(os.Stderr, "Info: testing %d of %d unique configs\n", len(tests), len(all))
+	testEntries(tests, opts, now)
+	logTotals(all)
+
+	// 3. Write each source's lists, best first.
 	statuses := map[string]*sourceStatus{}
 	for _, r := range runs {
 		statuses[r.key] = r.status
@@ -192,6 +178,6 @@ func logTotals(all []*entry) {
 	for _, e := range all {
 		counts[e.Status]++
 	}
-	fmt.Fprintf(os.Stderr, "Info: %d unique configs: %d working, %d untested, %d proxy_failed, %d unsupported, %d unreachable\n",
-		len(all), counts[statusWorking], counts[statusUntested], counts[statusProxyFailed], counts[statusUnsupported], counts[statusUnreachable])
+	fmt.Fprintf(os.Stderr, "Info: %d unique configs: %d working, %d untested, %d proxy_failed, %d unsupported, %d unreachable, %d waiting\n",
+		len(all), counts[statusWorking], counts[statusUntested], counts[statusProxyFailed], counts[statusUnsupported], counts[statusUnreachable], counts[statusWaiting])
 }

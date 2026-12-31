@@ -19,6 +19,9 @@ type indexEntry struct {
 	DelayMs   int      `json:"delay_ms,omitempty"`
 	TCPms     int      `json:"tcp_ms,omitempty"`
 	Sources   []string `json:"sources,omitempty"`
+	// When it was last tested, and how often in a row it has failed since.
+	LastTested int64 `json:"last_tested,omitempty"`
+	Fails      int   `json:"fails,omitempty"`
 }
 
 type indexFile struct {
@@ -92,12 +95,14 @@ func updateIndex(prev map[string]*indexEntry, entries []*entry, sourcesOf map[st
 		sources := append([]string(nil), sourcesOf[e.FP]...)
 		sort.Strings(sources)
 		prev[e.FP] = &indexEntry{
-			FirstSeen: e.FirstSeen,
-			LastSeen:  now.Unix(),
-			Status:    e.Status,
-			DelayMs:   e.DelayMs,
-			TCPms:     max(e.TCPms, 0),
-			Sources:   sources,
+			FirstSeen:  e.FirstSeen,
+			LastSeen:   now.Unix(),
+			Status:     e.Status,
+			DelayMs:    e.DelayMs,
+			TCPms:      max(e.TCPms, 0),
+			Sources:    sources,
+			LastTested: e.LastTested,
+			Fails:      e.Fails,
 		}
 	}
 	return prev
