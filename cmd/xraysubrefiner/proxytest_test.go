@@ -80,7 +80,7 @@ func TestProbeProxyThroughARealServer(t *testing.T) {
 	unreachable := &entry{Line: ssLink(deadPort, "x"), TCPms: -1, Status: statusUnreachable}
 
 	entries := []*entry{working, wrongPassword, dead, notBuildable, unreachable}
-	probeProxy(entries, proxyOptions{URL: target.URL, Timeout: 3 * time.Second, Workers: 4, Batch: 2})
+	probeProxy(entries, proxyOptions{URL: target.URL, Timeout: 3 * time.Second, Workers: 4, Batch: 2}, newPacer(0))
 
 	if working.Status != statusWorking || working.DelayMs <= 0 {
 		t.Errorf("working config: status %q, delay %d", working.Status, working.DelayMs)
@@ -156,7 +156,7 @@ func TestAnOutboundBuiltLikeDXcoreCarriesTraffic(t *testing.T) {
 	}
 	outbound.Tag = "p0"
 	e := &entry{Line: link, TCPms: 1}
-	if err := probeBatch([]*entry{e}, []*core.OutboundHandlerConfig{outbound}, proxyOptions{URL: target.URL, Timeout: 3 * time.Second, Workers: 1}); err != nil {
+	if err := probeBatch([]*entry{e}, []*core.OutboundHandlerConfig{outbound}, proxyOptions{URL: target.URL, Timeout: 3 * time.Second, Workers: 1}, newPacer(0)); err != nil {
 		t.Fatal(err)
 	}
 	if e.Status != statusWorking {
@@ -172,7 +172,7 @@ func TestABuilderPanicMakesTheConfigUnsupported(t *testing.T) {
 		t.Fatalf("outboundFor = %v, want the recovered panic", err)
 	}
 	e := &entry{Line: line, TCPms: 1}
-	probeProxy([]*entry{e}, proxyOptions{URL: "http://127.0.0.1:1", Timeout: time.Second, Workers: 1, Batch: 1})
+	probeProxy([]*entry{e}, proxyOptions{URL: "http://127.0.0.1:1", Timeout: time.Second, Workers: 1, Batch: 1}, newPacer(0))
 	if e.Status != statusUnsupported {
 		t.Fatalf("status %q, want %q", e.Status, statusUnsupported)
 	}

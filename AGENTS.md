@@ -22,6 +22,8 @@ go build ./... && go vet ./... && go test ./...
 
 - Never commit to `export` by hand; only the workflow writes it.
 - Keep the output format stable: Base64, one config per line, no extension, best first.
+- Never test faster or wider without the owner's OK (`-rate`, `-max-connections`, `-per-network`; README,
+  *Limits*): an unlimited run looks like a network scan.
 - Keep ranking semantics (status, then newest, then fastest) unless the task changes them,
   and update the README's tables with any change.
 - Public repo: no private subscription URLs or tokens in code or commits.

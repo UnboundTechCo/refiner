@@ -18,21 +18,20 @@ func isUDPScheme(line string) bool {
 	return strings.HasPrefix(l, "hysteria2://") || strings.HasPrefix(l, "hy2://")
 }
 
-// probeTCP connects to the server of every TCP config, all of them, with no
-// cap. Configs that share a server address share one connect. It sets TCPms
+// probeTCP connects to the server of every TCP config, at the given pace.
+// Configs that share a server address share one connect. It sets TCPms
 // to the connect time, or -1 when the server can't be reached.
-func probeTCP(entries []*entry, timeout time.Duration, workers int) {
+func probeTCP(entries []*entry, timeout time.Duration, workers int, pace *pacer) {
 	byAddr := map[string][]*entry{}
 	for _, e := range entries {
 		if isUDPScheme(e.Line) {
 			continue
 		}
-		host, port, err := extractHostPort(e.Line)
-		if err != nil || host == "" || port == 0 {
+		addr := serverAddr(e.Line)
+		if addr == "" {
 			e.TCPms = -1
 			continue
 		}
-		addr := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 		byAddr[addr] = append(byAddr[addr], e)
 	}
 
@@ -47,6 +46,7 @@ func probeTCP(entries []*entry, timeout time.Duration, workers int) {
 		go func() {
 			defer wg.Done()
 			for addr := range addrs {
+				pace.wait()
 				ms := dialMs(addr, timeout)
 				mu.Lock()
 				for _, e := range byAddr[addr] {

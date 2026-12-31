@@ -36,7 +36,7 @@ var quietOnce sync.Once
 // rule out, and sets its status: working with the delay, failed, or
 // unsupported when no Xray outbound can be built from it. Configs are tested
 // in batches, each batch one Xray instance with one outbound per config.
-func probeProxy(entries []*entry, opts proxyOptions) {
+func probeProxy(entries []*entry, opts proxyOptions, pace *pacer) {
 	var testable []*entry
 	var outbounds []*core.OutboundHandlerConfig
 	for _, e := range entries {
@@ -56,11 +56,11 @@ func probeProxy(entries []*entry, opts proxyOptions) {
 	batch := max(opts.Batch, 1)
 	for start := 0; start < len(testable); start += batch {
 		end := min(start+batch, len(testable))
-		if err := probeBatch(testable[start:end], outbounds[start:end], opts); err != nil {
+		if err := probeBatch(testable[start:end], outbounds[start:end], opts, pace); err != nil {
 			// One outbound the batch can't take fails the whole instance;
 			// test the batch one by one instead of losing it.
 			for i := start; i < end; i++ {
-				if err := probeBatch(testable[i:i+1], outbounds[i:i+1], opts); err != nil {
+				if err := probeBatch(testable[i:i+1], outbounds[i:i+1], opts, pace); err != nil {
 					testable[i].Status = statusUntested
 				}
 			}
@@ -81,7 +81,7 @@ func markUnsupported(entries []*entry) {
 	}
 }
 
-func probeBatch(entries []*entry, outbounds []*core.OutboundHandlerConfig, opts proxyOptions) (err error) {
+func probeBatch(entries []*entry, outbounds []*core.OutboundHandlerConfig, opts proxyOptions, pace *pacer) (err error) {
 	// Every outbound already built once in outboundFor; this is a backstop.
 	defer func() {
 		if r := recover(); r != nil {
@@ -112,6 +112,7 @@ func probeBatch(entries []*entry, outbounds []*core.OutboundHandlerConfig, opts 
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
+				pace.wait()
 				ms, err := requestThrough(instance, outbounds[i].Tag, opts.URL, opts.Timeout)
 				if err != nil {
 					entries[i].Status = statusProxyFailed
@@ -163,4 +164,24 @@ func requestThrough(instance *core.Instance, tag, target string, timeout time.Du
 		return 0, fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return max(1, int(time.Since(start).Milliseconds())), nil
+}
+
+// settleUDP decides about UDP configs whose request failed: they count as
+// unreachable, unless none of them worked at all, which more likely means
+// the runner's network drops UDP; then they are kept as failed.
+func settleUDP(all []*entry) {
+	working := 0
+	for _, e := range all {
+		if isUDPScheme(e.Line) && e.Status == statusWorking {
+			working++
+		}
+	}
+	if working == 0 {
+		return
+	}
+	for _, e := range all {
+		if isUDPScheme(e.Line) && e.Status == statusProxyFailed {
+			e.Status = statusUnreachable
+		}
+	}
 }
