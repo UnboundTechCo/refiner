@@ -13,7 +13,7 @@ on:
 jobs:
   build-and-run:
     runs-on: self-hosted
-    # A run opens its connections slowly on purpose and takes about 15 minutes (README, "Limits").
+    # A run opens its connections slowly on purpose and takes about 30 minutes (README, "Limits").
     # Without a limit a hung step holds the runner every repository shares for GitHub's default
     # 6 hours.
     timeout-minutes: 45

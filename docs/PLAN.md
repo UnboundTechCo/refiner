@@ -1,6 +1,6 @@
 # Plan
 
-What is wrong or unfinished in this repository, the most urgent first. Last compared with the code on 31 December 2026.
+What is wrong or unfinished in this repository, the most urgent first. Last compared with the code on 1 January 2027.
 
 **Keep it true.** You found a problem and don't fix it now: add it. You fixed one: delete it in the same commit. Then pass this page on to the central docs (`UnboundTechCo/docs`), as [AGENTS.md](../AGENTS.md) says.
 
@@ -13,7 +13,6 @@ Our apps use the lists on the `export` branch. Don't rename a key, change the fo
 | Problem | When | Who |
 |---|---|---|
 | [The lists are not being renewed](#the-lists-are-not-being-renewed) | Now | a maintainer |
-| [No checks before it goes live](#no-checks-before-it-goes-live) | Next | anyone |
 | [Some sources give nothing](#some-sources-give-nothing) | Next | a maintainer |
 
 **Now:** people, money or safety are at risk, or it is a quick check. **Next:** when somebody works here next. **Later:** nothing breaks without it.
@@ -25,14 +24,6 @@ Our apps use the lists on the `export` branch. Don't rename a key, change the fo
 - **Where:** `.github/workflows/normalize.yml`, on GitHub under Actions.
 - **Fix:** Switch the workflow on again once the runner is back. Better first give it a runner of its own.
 - **Done when:** the workflow runs from the new code, and `generated_at` in `index.json` is of today.
-
-### No checks before it goes live
-
-The lists are built and published from `main` every two hours, and nothing runs the tests first. On `dev` nothing runs either.
-
-- **Where:** `.github/workflows/normalize.yml`.
-- **Fix:** A workflow that runs `go vet ./...` and `go test ./...` on pushes to `dev` and on pull requests.
-- **Done when:** a push to `dev` shows a result on GitHub.
 
 ### Some sources give nothing
 
