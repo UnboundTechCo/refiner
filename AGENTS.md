@@ -11,6 +11,7 @@ docs (`UnboundTechCo/docs`) up to date: see *Plan and central documentation* bel
   via libXray, ranking, state).
 - `normalize.yml` runs every 2 hours and on demand; it writes the ranked Base64 lists,
   `index.json` and `sources.json` to the `export` branch, which the Defyx core consumes.
+- `check.yml` runs the commands below on pushes to `dev` and on pull requests, on GitHub's runners.
 
 ## Commands
 

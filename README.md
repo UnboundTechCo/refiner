@@ -129,6 +129,8 @@ It reads the config from the Actions variable `XRAY_SUBREFINER_CONFIG`.
 
 A manual run with **publish** unticked doesn't push anything. It keeps the result as a run artifact for three days, so a change can be checked against real sources first.
 
+`.github/workflows/check.yml` builds, vets and tests the code on every push to `dev` and on pull requests. It runs on GitHub's own runners and tests no subscription sources.
+
 ## Note
 
 The tests run from the runner's network, not from the networks the apps are on. `working` means the server and the config work. It doesn't mean the config gets through a particular country's filtering.
