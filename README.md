@@ -34,7 +34,7 @@ Only `unreachable` and `waiting` configs are left out. A Hysteria2 config whose 
 Connecting to tens of thousands of servers at once is a network scan to the provider of the machine this runs on, and it can lock the machine for it. So a run is slow and small on purpose:
 
 - **Pace:** at most `-rate` new connections a second, for both test steps together, never in a burst.
-- **Size:** at most `-max-connections` in a run. At the defaults that is 15 minutes.
+- **Size:** at most `-max-connections` in a run. At the defaults that is 30 minutes.
 - **Address ranges:** at most `-per-network` server addresses in one IPv4 /24 or IPv6 /48. A domain name counts as a range of its own.
 
 Don't raise these without a reason: they are what keeps the machine online. Within them, configs are tested in this order:
@@ -111,7 +111,7 @@ go run ./cmd/xraysubrefiner -config config.yaml -out export
 | `-proxy-timeout` | `6s` | Timeout of a request through a config |
 | `-proxy-workers` | `64` | Concurrent requests through configs |
 | `-proxy-batch` | `1000` | Configs per Xray instance |
-| `-rate` | `10` | New connections a second, both test steps together; `0` is no limit |
+| `-rate` | `5` | New connections a second, both test steps together; `0` is no limit |
 | `-max-connections` | `9000` | Connections a run may open; `0` is no limit |
 | `-per-network` | `4` | Server addresses a run may contact in one /24 or /48; `0` is no limit |
 | `-carry-over` | `24h` | How long a failing source keeps its last good lists |

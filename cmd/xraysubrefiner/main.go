@@ -44,7 +44,7 @@ func main() {
 	flag.IntVar(&opts.proxy.Workers, "proxy-workers", 64, "concurrent requests through configs")
 	flag.IntVar(&opts.proxy.Batch, "proxy-batch", 1000, "configs per Xray instance")
 	flag.DurationVar(&opts.carryOver, "carry-over", 24*time.Hour, "how long a failing source keeps its last good lists")
-	flag.Float64Var(&opts.rate, "rate", 10, "new connections a second, for all tests together (0: no limit)")
+	flag.Float64Var(&opts.rate, "rate", 5, "new connections a second, for all tests together (0: no limit)")
 	flag.IntVar(&opts.limits.MaxConnections, "max-connections", 9000, "connections a run may open (0: no limit)")
 	flag.IntVar(&opts.limits.PerNetwork, "per-network", 4, "server addresses a run may contact in one /24 or IPv6 /48 (0: no limit)")
 	flag.Parse()
